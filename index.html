@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Song Counter — iOS Fix</title>
+  <style>
+    body{
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      background:#0f172a; color:#f1f5f9; margin:0; padding:0;
+    }
+    header{background:#1e293b;padding:16px;border-bottom:1px solid #334155;}
+    h1{margin:0;font-size:22px}
+    main{max-width:900px;margin:20px auto;padding:0 16px}
+    section{background:#111827;border:1px solid #334155;border-radius:10px;padding:16px;margin-bottom:20px}
+    textarea{width:100%;min-height:120px;background:#0f172a;color:#f1f5f9;
+             border:1px solid #334155;border-radius:8px;padding:10px;font-family:inherit}
+    .btn{background:#22d3ee;border:none;color:#0f172a;font-weight:600;padding:10px 14px;border-radius:8px;cursor:pointer}
+    .btn.secondary{background:#94a3b8;color:#0f172a}
+    .btn:disabled{opacity:.5;cursor:not-allowed}
+    table{width:100%;border-collapse:collapse;margin-top:12px}
+    th,td{padding:8px 6px;border-bottom:1px solid #334155;text-align:left}
+    th{background:#0f172a;position:sticky;top:0}
+    td.right,th.right{text-align:right}
+    .mono{font-family:ui-monospace,monospace}
+    .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .muted{color:#cbd5e1;font-size:12px}
+    .err{color:#fecaca}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Song Counter</h1>
+    <p>Upload or paste your show list — headers are ignored automatically, songs counted case-insensitively.</p>
+  </header>
+  <main>
+    <section>
+      <h2>1) Load Data</h2>
+      <input type="file" id="fileInput" accept=".txt" />
+      <p>or paste below:</p>
+      <textarea id="rawInput"></textarea>
+      <div style="margin-top:10px" class="row">
+        <button id="analyzeBtn" class="btn">Analyze</button>
+        <button id="exportCsvBtn" class="btn secondary" disabled>Export CSV</button>
+        <button id="exportTxtBtn" class="btn secondary" disabled>Export TXT</button>
+        <span class="muted" id="statusMsg"></span>
+      </div>
+      <div id="errorMsg" class="err"></div>
+    </section>
+    <section>
+      <h2>2) Results</h2>
+      <p>Total lines: <span id="statTotal">0</span> | Ignored: <span id="statIgnored">0</span> | Counted songs: <span id="statCounted">0</span></p>
+      <table>
+        <thead>
+          <tr><th class="right">#</th><th>Song</th><th class="right">Count</th></tr>
+        </thead>
+        <tbody id="resultBody"></tbody>
+      </table>
+    </section>
+  </main>
+  <script>
+    const els = {
+      file: document.getElementById('fileInput'),
+      raw: document.getElementById('rawInput'),
+      analyzeBtn: document.getElementById('analyzeBtn'),
+      resultBody: document.getElementById('resultBody'),
+      statTotal: document.getElementById('statTotal'),
+      statIgnored: document.getElementById('statIgnored'),
+      statCounted: document.getElementById('statCounted'),
+      exportCsvBtn: document.getElementById('exportCsvBtn'),
+      exportTxtBtn: document.getElementById('exportTxtBtn'),
+      statusMsg: document.getElementById('statusMsg'),
+      errorMsg: document.getElementById('errorMsg')
+    };
+    let lastResults = [];
+    function readFile(file){
+      return new Promise((resolve,reject)=>{
+        const r=new FileReader();
+        r.onload=()=>resolve(r.result);
+        r.onerror=reject;
+        r.readAsText(file);
+      });
+    }
+    els.file.addEventListener('change',async e=>{
+      const f=e.target.files[0]; if(!f)return;
+      els.raw.value=await readFile(f);
+    });
+    function normalizeNewlines(s){
+      // Replace CRLF or CR with LF (works on iOS Safari)
+      return s.replace(/\r\n?/g, '\n');
+    }
+    function shouldIgnore(line){
+      if(!line.trim()) return true;
+      const s=line.trim();
+      if(s.startsWith("SHOW ")) return true;
+      if(s.includes("LOGGED IN MASTER LIST")) return true;
+      if(s.includes("SONGS -")) return true;
+      if(s.includes("GROUP")) return true;
+      if(s==="—" || s==="———") return true;
+      return false;
+    }
+    function analyze(){
+      try{
+        els.errorMsg.textContent = "";
+        const txt=normalizeNewlines(els.raw.value||"");
+        const lines=txt.split("\\n");
+        let total=0, ignored=0;
+        const counts=new Map();
+        for(let raw of lines){
+          total++;
+          const line=raw.trim();
+          if(shouldIgnore(line)){ ignored++; continue; }
+          if(!line) { ignored++; continue; }
+          const key=line.toLowerCase();
+          const cur=counts.get(key)||{name:line,count:0};
+          cur.count++;
+          if(cur.count===1) cur.name=line; // store display name
+          counts.set(key,cur);
+        }
+        const arr=[...counts.values()];
+        arr.sort((a,b)=> b.count-a.count || a.name.localeCompare(b.name));
+        els.statTotal.textContent=total;
+        els.statIgnored.textContent=ignored;
+        els.statCounted.textContent=arr.reduce((s,x)=>s+x.count,0);
+        els.resultBody.innerHTML="";
+        arr.forEach((r,i)=>{
+          const tr=document.createElement("tr");
+          tr.innerHTML=`<td class="right mono">${i+1}</td><td class="mono">${escapeHtml(r.name)}</td><td class="right mono">${r.count}</td>`;
+          els.resultBody.appendChild(tr);
+        });
+        lastResults = arr;
+        const has = arr.length>0;
+        els.exportCsvBtn.disabled = !has;
+        els.exportTxtBtn.disabled = !has;
+        els.statusMsg.textContent = has ? "Ready to export." : "";
+      }catch(err){
+        els.errorMsg.textContent = "Analyze failed: " + (err && err.message ? err.message : String(err));
+      }
+    }
+    function escapeHtml(s){
+      return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+    }
+    function toCSV(rows){
+      const header = ["Rank","Song","Count"];
+      const out = [header.join(",")];
+      rows.forEach((r,i)=>{
+        const song = '"' + r.name.replace(/"/g,'""') + '"';
+        out.push([i+1, song, r.count].join(","));
+      });
+      return out.join("\\n");
+    }
+    function toTXT(rows){
+      const pad = (n)=> String(n).padStart(3," ");
+      const lines = ["#  Song                              Count","--------------------------------------------"];
+      rows.forEach((r,i)=>{
+        const rank = pad(i+1);
+        const name = r.name;
+        const count = String(r.count).padStart(5," ");
+        lines.push(`${rank}. ${name}  ${count}`);
+      });
+      return lines.join("\\n");
+    }
+    function download(filename, content, mime='text/plain'){
+      const blob = new Blob([content], {type: mime});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
+    }
+    els.analyzeBtn.addEventListener('click',analyze);
+    els.exportCsvBtn.addEventListener('click',()=>{
+      if(!lastResults.length) return;
+      download('song_counts.csv', toCSV(lastResults), 'text/csv');
+    });
+    els.exportTxtBtn.addEventListener('click',()=>{
+      if(!lastResults.length) return;
+      download('song_counts.txt', toTXT(lastResults), 'text/plain');
+    });
+  </script>
+</body>
+</html>
